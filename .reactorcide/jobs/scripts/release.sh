@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Release on merge to main:
 #   1. semver-tags reads the conventional commits since the last v* tag,
-#      decides the bump, and pushes the new tag (vX.Y.Z). The tag starts the
+#      calculates the bump. The atomic Git push creates the vX.Y.Z tag on
+#      the tested merge commit. The tag starts the
 #      catalystcal-release workflow, which builds and pushes the images.
 #   2. Write the version to version/VERSION.txt and helm_chart/Chart.yaml,
 #      regenerate the client packages (each manifest carries the version),
@@ -27,13 +28,8 @@ SKIP_GITHUB="${SKIP_GITHUB:-false}"
 
 if [ "$SKIP_GITHUB" != "true" ]; then
     [ -n "${GITHUB_PAT:-}" ] || die "GITHUB_PAT is not set"
-    git config user.name "Catalyst Community (automation)"
-    git config user.email "automation@catalystcommunity.dev"
-    git remote set-url origin "https://x-access-token:${GITHUB_PAT}@github.com/${REPO_SLUG}.git"
-    # runnerlib checks out a detached SHA. Land on main so the bump commit
-    # has a branch to go on.
-    git fetch --tags origin main
-    git checkout -B main origin/main
+    source "$(dirname "${BASH_SOURCE[0]}")/release-git.sh"
+    prepare_release_git
 fi
 
 log "Install semver-tags ${SEMVER_TAGS_VERSION}"
@@ -42,21 +38,30 @@ curl -fsSL "https://github.com/catalystcommunity/semver-tags/releases/download/$
 tar -xzf /tmp/semver-tags.tar.gz -C "$LOCAL_BIN"
 chmod +x "$LOCAL_BIN/semver-tags"
 
-log "Run semver-tags"
-semver_args=(run --output_json)
-[ "$SKIP_GITHUB" = "true" ] && semver_args+=(--dry_run)
-# Print all output (push errors too) before the JSON tail is parsed.
-semver-tags "${semver_args[@]}" > /tmp/semver-output.txt 2>&1 || true
-cat /tmp/semver-output.txt
-output="$(tail -1 /tmp/semver-output.txt)"
-new_tag="$(echo "$output" | grep -o '"New_release_git_tag":"[^"]*"' | cut -d'"' -f4 || true)"
-published="$(echo "$output" | grep -o '"New_release_published":"[^"]*"' | cut -d'"' -f4 || true)"
+if [ -n "${existing_tag:-}" ]; then
+    new_tag=$existing_tag
+else
+    semver-tags run --dry_run --output_json > /tmp/semver-output.txt
+    new_tag=$(python3 - /tmp/semver-output.txt <<'END_PLAN'
+import json
+import re
+import sys
+from pathlib import Path
 
-if [ "$published" != "true" ] && [ "$SKIP_GITHUB" != "true" ]; then
+lines = Path(sys.argv[1]).read_text().splitlines()
+plan = json.loads(lines[-1])
+if plan["New_release_published"] == "true":
+    tag = plan["New_release_git_tag"]
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise SystemExit("Unexpected release tag")
+    print(tag)
+END_PLAN
+)
+fi
+if [ -z "$new_tag" ]; then
     echo "No new release needed."
     exit 0
 fi
-[ -n "$new_tag" ] || { echo "No new release tag."; exit 0; }
 version="${new_tag#v}"
 log "New release: ${new_tag}"
 
@@ -74,18 +79,16 @@ bash csil/regenerate.sh
 export HOME="$real_home"
 rm -rf "$scratch"
 
-if [ "$SKIP_GITHUB" != "true" ]; then
+if [ "$SKIP_GITHUB" != "true" ] && [ -z "${existing_tag:-}" ]; then
     git add version/VERSION.txt helm_chart/Chart.yaml api/internal/csil clients
     if git diff --cached --quiet; then
         echo "No version changes to commit"
     else
         git commit -m "ci: bump version to ${version}"
-        # Explicit refspec: `checkout -B` sets no upstream.
-        git push origin HEAD:main
     fi
     go_tag="clients/go/v${version}"
-    git tag "$go_tag"
-    git push origin "refs/tags/${go_tag}"
+    git push --atomic origin HEAD:refs/heads/main \
+        "$REACTORCIDE_SHA:refs/tags/$new_tag" "HEAD:refs/tags/$go_tag"
     log "Tagged ${go_tag}"
 fi
 
@@ -104,9 +107,7 @@ fi
 log "Create GitHub release ${new_tag}"
 curl -fsSL "https://github.com/cli/cli/releases/download/v${GHCLI_VERSION}/gh_${GHCLI_VERSION}_linux_amd64.tar.gz" -o /tmp/gh.tar.gz
 tar -xzf /tmp/gh.tar.gz -C /tmp
-GH_TOKEN="$GITHUB_PAT" "/tmp/gh_${GHCLI_VERSION}_linux_amd64/bin/gh" release create "$new_tag" \
-    --repo "$REPO_SLUG" \
-    --title "$new_tag" \
-    --generate-notes \
-    "$release_dir"/*.tgz
+wait_for_github_tag "$new_tag"
+export PATH="/tmp/gh_${GHCLI_VERSION}_linux_amd64/bin:$PATH"
+GH_TOKEN="$GITHUB_PAT" publish_github_assets "$new_tag" "$release_dir"/*.tgz
 log "Released ${new_tag}"
