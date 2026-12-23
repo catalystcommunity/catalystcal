@@ -28,8 +28,9 @@
 		Cross-Origin-Opener-Policy "same-origin"
 		# The SPA loads only its own scripts. Inline styles are allowed
 		# because UI libraries set style attributes. If the SPA needs a
-		# new origin, add it here.
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# new origin, add it here. The "?" keeps a policy that the API
+		# sends: its sign-in pages post a form to the LinkKeys server.
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		-Server
 	}
 
@@ -43,6 +44,16 @@
 
 	# The API: CSIL-RPC, the sign-in start, and the health route.
 	handle /api/* {
+		reverse_proxy {$CATALYSTCAL_API_UPSTREAM:api:7080}
+	}
+
+	# LinkKeys posts the sign-in token here. A GET of the same path is an
+	# SPA route.
+	@signin_callback {
+		method POST
+		path /auth/callback
+	}
+	handle @signin_callback {
 		reverse_proxy {$CATALYSTCAL_API_UPSTREAM:api:7080}
 	}
 

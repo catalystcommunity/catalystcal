@@ -65,8 +65,7 @@ func ovlHead(major byte, n uint64) []byte {
 	}
 }
 
-// AppSigner signs application presentations with one Ed25519 application
-// key of an enrolled LinkKeys application instance. The key must have a
+// AppSigner signs application presentations with one application key of an enrolled LinkKeys application instance. The key must have a
 // current attestation at the home domain; catalystcal checks it through its
 // RP.
 type AppSigner struct {
@@ -77,7 +76,15 @@ type AppSigner struct {
 	InstanceID string
 	// KeyID is the application key id at the home domain.
 	KeyID string
-	// Key is the Ed25519 private key.
+	// SignMessage signs message with the application key. Use it for an
+	// ML-DSA-65 key (FIPS 204, pure mode, empty context). This package has
+	// no dependencies and Go has no public ML-DSA package, so the caller
+	// supplies the function, for example with github.com/cloudflare/circl.
+	SignMessage func(message []byte) ([]byte, error)
+	// Key is an Ed25519 private key. Sign uses it when SignMessage is nil.
+	//
+	// Deprecated: catalystcal refuses Ed25519 from 2027-01-21. Use
+	// SignMessage with an ML-DSA-65 key.
 	Key ed25519.PrivateKey
 	// Now is the clock. Default time.Now.
 	Now func() time.Time
@@ -85,8 +92,12 @@ type AppSigner struct {
 
 // Sign makes a signed presentation for audience.
 func (s *AppSigner) Sign(audience ApplicationRef) (SignedApplicationPresentation, error) {
-	if len(s.Key) != ed25519.PrivateKeySize || s.KeyID == "" || s.InstanceID == "" {
-		return SignedApplicationPresentation{}, errors.New("catalystcal: AppSigner needs Key, KeyID, and InstanceID")
+	sign := s.SignMessage
+	if sign == nil && len(s.Key) == ed25519.PrivateKeySize {
+		sign = func(message []byte) ([]byte, error) { return ed25519.Sign(s.Key, message), nil }
+	}
+	if sign == nil || s.KeyID == "" || s.InstanceID == "" {
+		return SignedApplicationPresentation{}, errors.New("catalystcal: AppSigner needs SignMessage (or Key), KeyID, and InstanceID")
 	}
 	nonce := make([]byte, 32)
 	if _, err := rand.Read(nonce); err != nil {
@@ -107,11 +118,11 @@ func (s *AppSigner) Sign(audience ApplicationRef) (SignedApplicationPresentation
 	if err != nil {
 		return SignedApplicationPresentation{}, err
 	}
-	return SignedApplicationPresentation{
-		Presentation:  raw,
-		SignedByKeyId: s.KeyID,
-		Signature:     ed25519.Sign(s.Key, PresentationSignatureInput(raw)),
-	}, nil
+	sig, err := sign(PresentationSignatureInput(raw))
+	if err != nil {
+		return SignedApplicationPresentation{}, err
+	}
+	return SignedApplicationPresentation{Presentation: raw, SignedByKeyId: s.KeyID, Signature: sig}, nil
 }
 
 // refreshBefore is how long before expiry a session gets a new bearer.

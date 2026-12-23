@@ -17,10 +17,11 @@ code, files, and docs. Do not use other spellings or abbreviations.
 - **api/** is the Go module `github.com/catalystcommunity/catalystcal/api`.
   `main.go` holds `var Version = "dev"`. Builds set it with
   `-ldflags "-X main.Version=<version>"`. Subcommands: `serve` (default),
-  `migrate`, `app-keys` (make, enroll, and renew the act-as application
+  `migrate`, `app-keys` (make, enroll, renew, and migrate the act-as application
   keys), `version`. `serve` renews the key attestations every 6 hours.
   - Port 7080 (`CATALYSTCAL_API_PORT`): `POST /api/csil/v1/rpc` (also
-    `/csil/v1/rpc`), `GET /api/v1/auth/start`, `GET /api/health`,
+    `/csil/v1/rpc`), `GET /api/v1/auth/start`,
+    `POST /auth/callback`, `GET /api/health`,
     `GET /ics/{token}` and `GET /api/ics/{token}`.
   - Port 7081 (`CATALYSTCAL_OPS_PORT`): `/healthz` (liveness) and `/readyz`
     (readiness). Keep the ops port off the public routes.
@@ -32,7 +33,9 @@ code, files, and docs. Do not use other spellings or abbreviations.
   npm), TypeScript, and Vite. It has no application framework. Do not add
   one. It imports `@catalystcal/client`, an alias to
   `../clients/typescript`. It reads `../version/VERSION.txt` at build
-  time. The SPA handles `/auth/callback`. Vite dev runs on 5180 and proxies
+  time. LinkKeys sends a form `POST` to
+  `/auth/callback`. The API answers it with a page that puts the token in
+  `sessionStorage`, and the SPA handles the `GET`. Vite dev runs on 5180 and proxies
   `/api` and `/ics` to 7080.
   - Each part of the UI is a custom element that extends `CalElement`
     (`src/ui/element.ts`, a Zest `BaseComponent` in the light DOM).

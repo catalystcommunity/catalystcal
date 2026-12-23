@@ -63,7 +63,6 @@ services:
       CATALYSTCAL_LINKKEYS_PKI_API_KEY: ${CATALYSTCAL_LINKKEYS_PKI_API_KEY:-}
       CATALYSTCAL_LINKKEYS_TCP_ADDR: ${CATALYSTCAL_LINKKEYS_TCP_ADDR:-}
       CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS: ${CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS:-}
-      CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE: ${CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE:-false}
       # Act-as application keys. Optional. To use them, put the JSON file at
       # ./.data/act-as-app-keys.json, uncomment the volume line below, and
       # set CATALYSTCAL_ACT_AS_APP_KEYS_FILE=/run/secrets/catalystcal/act-as-app-keys.json
@@ -106,7 +105,7 @@ services:
   # values in .env to point at that RP.
   linkkeys-rp:
     profiles: ["linkkeys"]
-    image: containers.catalystsquad.com/public/catalystcommunity/linkkeys:0.16.11
+    image: containers.catalystsquad.com/public/catalystcommunity/linkkeys:0.17.0
     environment:
       ENABLE_RP_ENDPOINTS: "true"
       DISABLE_PASSWORD_AUTH: "true"

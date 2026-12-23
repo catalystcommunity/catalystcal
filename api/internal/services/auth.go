@@ -20,6 +20,7 @@ import (
 	"github.com/catalystcommunity/catalystcal/api/internal/csilrpc"
 	"github.com/catalystcommunity/catalystcal/api/internal/linkkeys"
 	"github.com/catalystcommunity/catalystcal/api/internal/store"
+	regularrp "github.com/catalystcommunity/linkkeys/sdks/regular-rp/go"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -52,38 +53,39 @@ func (d *Deps) BrowserBase(domain string) string {
 }
 
 // BeginLogin starts a LinkKeys browser sign-in for identity
-// ("[username@]domain") and returns the IDP URL to send the browser to. An
+// ("[username@]domain") and returns the form that the browser posts to the
+// IDP. A post-quantum signed request is too large for a URL. An
 // empty identity uses CATALYSTCAL_LINKKEYS_IDP_DOMAIN. The callback URL
 // carries ?domain=, so Complete knows which domain must have signed the
 // assertion.
-func (d *Deps) BeginLogin(identity string) (string, error) {
+func (d *Deps) BeginLogin(identity string) (regularrp.BrowserForm, error) {
 	var username, domain string
 	if strings.TrimSpace(identity) == "" {
 		domain = d.Cfg.LinkkeysIDPDomain
 		if domain == "" {
-			return "", &LoginError{Msg: "Enter your LinkKeys login name, for example you@example.com."}
+			return regularrp.BrowserForm{}, &LoginError{Msg: "Enter your LinkKeys login name, for example you@example.com."}
 		}
 	} else {
 		var err error
 		if username, domain, err = linkkeys.ParseIdentity(identity); err != nil {
-			return "", &LoginError{Msg: "Enter your LinkKeys login name, for example you@example.com."}
+			return regularrp.BrowserForm{}, &LoginError{Msg: "Enter your LinkKeys login name, for example you@example.com."}
 		}
 	}
 	if !d.Cfg.DomainMayStart(domain) {
-		return "", &LoginError{Msg: "This CatalystCal server does not accept sign-in from " + domain + "."}
+		return regularrp.BrowserForm{}, &LoginError{Msg: "This CatalystCal server does not accept sign-in from " + domain + "."}
 	}
 	callback, err := url.Parse(d.Cfg.CallbackURL)
 	if err != nil {
-		return "", fmt.Errorf("bad callback URL: %w", err)
+		return regularrp.BrowserForm{}, fmt.Errorf("bad callback URL: %w", err)
 	}
 	q := callback.Query()
 	q.Set("domain", domain)
 	callback.RawQuery = q.Encode()
 	signed, err := d.PKI.SignRequest(callback.String(), auth.MintNonce(d.Secret))
 	if err != nil {
-		return "", fmt.Errorf("RP sign-request: %w", err)
+		return regularrp.BrowserForm{}, fmt.Errorf("RP sign-request: %w", err)
 	}
-	return linkkeys.AuthorizeURL(d.BrowserBase(domain), signed, username)
+	return regularrp.AuthorizeForm(d.BrowserBase(domain), signed, username)
 }
 
 // SessionCookie is the browser session cookie name.

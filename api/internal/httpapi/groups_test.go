@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/ed25519"
 	"strings"
 	"testing"
 	"time"
@@ -185,7 +184,7 @@ func mustShareFor(t *testing.T, c *client, cal csil.CalendarID, subject string) 
 
 type appKeys struct {
 	resolver *staticResolver
-	priv     ed25519.PrivateKey
+	seed     [32]byte
 	signer   apppresent.Ref
 	own      apppresent.Ref
 }
@@ -198,19 +197,36 @@ func (s *staticResolver) Resolve(context.Context, regularrp.InstanceRef, *int64)
 	return regularrp.ResolveResult{Keys: regularrp.VerifiedApplicationKeySet{Keys: s.keys}, Freshness: regularrp.FreshnessRefreshed}, nil
 }
 
+// mlDSASign signs message with an ML-DSA-65 seed through the SDK.
+func mlDSASign(seed [32]byte, message []byte) []byte {
+	proof, err := regularrp.NewApplicationGranteeSigner("test", regularrp.ApplicationSigner{
+		KeyID: "test", Algorithm: regularrp.AlgorithmMlDsa65, PrivateKeyBytes: seed[:],
+	}).Prove(message)
+	if err != nil {
+		panic(err)
+	}
+	return proof.Signature.Signature
+}
+
+func mlDSAPublic(seed [32]byte) []byte {
+	pub, err := regularrp.SigningPublicKey(regularrp.AlgorithmMlDsa65, seed)
+	if err != nil {
+		panic(err)
+	}
+	return pub
+}
+
 func enableApps(e *env) *appKeys {
-	seed := make([]byte, ed25519.SeedSize)
-	seed[0] = 7
-	priv := ed25519.NewKeyFromSeed(seed)
+	seed := [32]byte{7}
 	k := &appKeys{
-		priv:   priv,
+		seed:   seed,
 		signer: apppresent.Ref{SubjectUserID: "lh-uuid", SubjectDomain: "dev.local", ApplicationID: "longhouse"},
 		own:    apppresent.Ref{SubjectUserID: "cal-uuid", SubjectDomain: "catalystcal.test", ApplicationID: "catalystcal"},
 	}
 	k.resolver = &staticResolver{keys: []regularrp.VerifiedApplicationKey{{
 		Attestation: api.ApplicationKeyAttestation{
 			SubjectUserId: k.signer.SubjectUserID, SubjectDomain: k.signer.SubjectDomain, ApplicationId: k.signer.ApplicationID,
-			InstanceId: "lh-1", KeyId: "k1", KeyUsage: regularrp.KeyUsageSign, Algorithm: regularrp.AlgorithmEd25519, PublicKey: priv.Public().(ed25519.PublicKey),
+			InstanceId: "lh-1", KeyId: "k1", KeyUsage: regularrp.KeyUsageSign, Algorithm: regularrp.AlgorithmMlDsa65, PublicKey: mlDSAPublic(seed),
 		},
 		Status: regularrp.KeyStatus{Kind: regularrp.KeyStatusUsable},
 	}}}
@@ -230,7 +246,7 @@ func (k *appKeys) present(t *testing.T, nonce string) csil.ExchangeApplicationPr
 		t.Fatal(err)
 	}
 	return csil.ExchangeApplicationPresentationRequest{Presentation: csil.SignedApplicationPresentation{
-		Presentation: p, SignedByKeyId: "k1", Signature: ed25519.Sign(k.priv, apppresent.SignatureInput(p)),
+		Presentation: p, SignedByKeyId: "k1", Signature: mlDSASign(k.seed, apppresent.SignatureInput(p)),
 	}}
 }
 

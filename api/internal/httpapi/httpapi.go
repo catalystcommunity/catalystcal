@@ -1,7 +1,8 @@
 // Package httpapi assembles the public HTTP surface of catalystcal:
 //
 //	POST /csil/v1/rpc, POST /api/csil/v1/rpc   the CSIL-RPC carrier
-//	GET  /api/v1/auth/start                    302 to the LinkKeys server of ?identity=
+//	GET  /api/v1/auth/start                    form POST to the LinkKeys server of ?identity=
+//	POST /auth/callback                        the sealed token from LinkKeys, for the SPA
 //	GET  /api/health                           liveness for the API port
 //	GET  /ics/{token}, GET /api/ics/{token}    the public iCalendar feed
 package httpapi
@@ -31,6 +32,7 @@ func Handler(deps *services.Deps, devAuth bool) http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
 	mux.Handle("GET /api/v1/auth/start", authStart(deps))
+	mux.HandleFunc("POST /auth/callback", authCallback)
 	feed := feedHandler(deps)
 	mux.Handle("GET /ics/{token}", feed)
 	mux.Handle("GET /api/ics/{token}", feed)
@@ -56,7 +58,7 @@ func authStart(deps *services.Deps) http.Handler {
 			return
 		}
 		identity := r.URL.Query().Get("identity")
-		target, err := deps.BeginLogin(identity)
+		form, err := deps.BeginLogin(identity)
 		var loginErr *services.LoginError
 		if errors.As(err, &loginErr) {
 			q := url.Values{}
@@ -70,7 +72,7 @@ func authStart(deps *services.Deps) http.Handler {
 			http.Error(w, "could not reach identity service", http.StatusBadGateway)
 			return
 		}
-		http.Redirect(w, r, target, http.StatusFound)
+		writePage(w, submitPage, form)
 	})
 }
 

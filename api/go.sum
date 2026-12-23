@@ -1,7 +1,9 @@
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74 h1:rKwYIKIuwNnALy9CXoE6JoIv6FrV79iJgncBcMLvB8Y=
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74/go.mod h1:7CdM6CycSuRgLJ1Qt8A10qJZlIIlvSZG8PfkU8s0fCM=
-github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261125192355-e7cfb3d61d89 h1:4w9YZUZ360QEdCvygcyUl9nXsWrWu3615OxVFIvHsHk=
-github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261125192355-e7cfb3d61d89/go.mod h1:pd0VHM0TvCR11tI+BJAVUgCGVLIJTd89nOQa96iOWsM=
+github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261223043241-06283de50e88 h1:pht3dxzlLioLCoeTN3S7XLjQtxQSZ4pJpxudWyO+Xo0=
+github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261223043241-06283de50e88/go.mod h1:rJICuR1ZlpLjre1brvXx0jaDf0T6GCAtncSFWgyamwQ=
+github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
+github.com/cloudflare/circl v1.6.5/go.mod h1:h5LNyxAc5nTue9DS5jT+48en2PSDYt3zdGnz5OstK6c=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

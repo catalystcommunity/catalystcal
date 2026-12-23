@@ -3,30 +3,25 @@
 // assertions, and fetch released claims. The api never touches private keys;
 // the RP holds them.
 //
-// We dial linkkeys' canonical CSIL-RPC endpoint over TCP+TLS and speak the
-// same envelope the SPA already uses. TCPClient implements the
-// services.PKIClient surface (SignRequest/DecryptToken/VerifyAssertion) plus
-// the userinfo-fetch op (FetchUserInfo).
-//
-// Wire compatibility: the envelope is encoded by internal/transport, the
-// vendored csilgen transport, which wraps the request payload in CBOR tag 24
-// exactly as linkkeys' server-side csilgen-transport expects (verified against
-// shared conformance vectors). The LinkKeys SDK encodes and decodes the payloads.
+// The LinkKeys SDK carries the calls: CSIL-RPC over TCP and TLS 1.3, with
+// the hybrid X25519MLKEM768 key exchange. The TLS certificate proves
+// nothing. The server proves a pinned ML-DSA domain key over the TLS
+// channel (Handshake/bind) before the SDK sends a request. TCPClient
+// implements the services.PKIClient surface
+// (SignRequest/DecryptToken/VerifyAssertion) plus the userinfo-fetch op
+// (FetchUserInfo).
 package linkkeys
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/asn1"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/catalystcommunity/catalystcal/api/internal/transport"
+	regularrp "github.com/catalystcommunity/linkkeys/sdks/regular-rp/go"
 	api "github.com/catalystcommunity/linkkeys/sdks/regular-rp/go/generated"
 )
 
@@ -42,11 +37,9 @@ type TCPConfig struct {
 	APIKey string // RP API key, presented in the envelope auth field
 	// ApplicationID is the expected application ID in the verified assertion.
 	ApplicationID string
-	Addr          string   // optional host:port override (else DNS-discovered)
-	Fingerprints  []string // optional pinned SPKI sha256 hex (else DNS-discovered)
-	Insecure      bool     // dev only: skip server-cert fingerprint pinning
-	DialTimeout   time.Duration
-	IOTimeout     time.Duration
+	Addr          string        // optional host:port override (else DNS-discovered)
+	Fingerprints  []string      // optional fp= values of the server's domain keys (else DNS-discovered)
+	Timeout       time.Duration // one complete call; the SDK default when zero
 }
 
 // TCPClient speaks CSIL-RPC to linkkeys' Rp service over TCP+TLS. It is safe
@@ -54,15 +47,15 @@ type TCPConfig struct {
 // (logins are infrequent, so a per-call dial keeps the client stateless and
 // avoids managing idle/half-open pooled sockets).
 type TCPClient struct {
-	addr         string
-	serverName   string
-	fingerprints []string
-	apiKey       string
-	appID        string
-	insecure     bool
-	domain       string
-	dialTimeout  time.Duration
-	ioTimeout    time.Duration
+	addr   string
+	apiKey string
+	appID  string
+	domain string
+	// pinDomain is the domain whose DNS record gave the pins. It is empty
+	// when the configuration gave them.
+	pinDomain string
+	timeout   time.Duration
+	rpc       atomic.Pointer[regularrp.PinnedRpcTransport]
 }
 
 // Assertion mirrors the relevant fields of linkkeys' IdentityAssertion.
@@ -119,20 +112,9 @@ func (u *UserInfo) ClaimValues() map[string]string {
 	return out
 }
 
-// NewTCPClient builds a TCPClient, resolving the endpoint and pin set from DNS
-// when not supplied explicitly. DNS discovery is skipped entirely when both
-// Addr and Fingerprints are provided (or Insecure is set), which is how dev
-// clusters with self-signed certs and no published records still connect.
+// NewTCPClient builds a TCPClient. It gets the endpoint and the pins from
+// DNS when cfg does not have them.
 func NewTCPClient(cfg TCPConfig) (*TCPClient, error) {
-	dialTimeout := cfg.DialTimeout
-	if dialTimeout <= 0 {
-		dialTimeout = 10 * time.Second
-	}
-	ioTimeout := cfg.IOTimeout
-	if ioTimeout <= 0 {
-		ioTimeout = 15 * time.Second
-	}
-
 	addr := strings.TrimSpace(cfg.Addr)
 	if addr == "" {
 		if cfg.Domain == "" {
@@ -145,34 +127,28 @@ func NewTCPClient(cfg TCPConfig) (*TCPClient, error) {
 		addr = discovered
 	}
 	addr = ensurePort(addr, DefaultTCPPort)
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return nil, fmt.Errorf("linkkeys tcp: bad addr %q: %w", addr, err)
 	}
+	c := &TCPClient{addr: addr, apiKey: cfg.APIKey, appID: cfg.ApplicationID, domain: cfg.Domain, timeout: cfg.Timeout}
 
 	fingerprints := normalizeFingerprints(cfg.Fingerprints)
-	if !cfg.Insecure && len(fingerprints) == 0 {
+	if len(fingerprints) == 0 {
 		if cfg.Domain == "" {
-			return nil, fmt.Errorf("linkkeys tcp: no fingerprints and no domain to discover from (set CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS or CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE)")
+			return nil, fmt.Errorf("linkkeys tcp: no fingerprints and no domain to discover from (set CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS)")
 		}
 		discovered, err := discoverFingerprints(cfg.Domain)
 		if err != nil {
 			return nil, fmt.Errorf("linkkeys tcp: fingerprint discovery for %q: %w", cfg.Domain, err)
 		}
-		fingerprints = discovered
+		fingerprints, c.pinDomain = discovered, cfg.Domain
 	}
-
-	return &TCPClient{
-		addr:         addr,
-		serverName:   host,
-		fingerprints: fingerprints,
-		apiKey:       cfg.APIKey,
-		appID:        cfg.ApplicationID,
-		insecure:     cfg.Insecure,
-		domain:       cfg.Domain,
-		dialTimeout:  dialTimeout,
-		ioTimeout:    ioTimeout,
-	}, nil
+	t, err := c.newTransport(fingerprints)
+	if err != nil {
+		return nil, fmt.Errorf("linkkeys tcp: %w", err)
+	}
+	c.rpc.Store(t)
+	return c, nil
 }
 
 // CatalystCalClaims is what catalystcal asks for at each sign-in. catalystcal sends it with each
@@ -252,89 +228,45 @@ func (c *TCPClient) FetchUserInfo(token, domain, apiBase string) (*UserInfo, err
 	return info, nil
 }
 
+// Call and CallReply implement the generated client's api.Transport.
 func (c *TCPClient) Call(ctx context.Context, service, op string, payload []byte) ([]byte, error) {
 	reply, err := c.CallReply(ctx, service, op, payload)
 	return reply.Payload, err
 }
 
-// CallReply carries one SDK request over a fresh TLS connection.
+// CallReply sends one request over a new channel-bound connection. When the
+// pins came from DNS and the server proves a key that is not in them, it
+// reads DNS again and tries one more time, so that a LinkKeys key change
+// needs no restart. The request is not sent before the proof is good, so
+// the second try cannot repeat it.
 func (c *TCPClient) CallReply(ctx context.Context, service, op string, payload []byte) (api.WireReply, error) {
-	dialer := net.Dialer{Timeout: c.dialTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", c.addr)
-	if err != nil {
-		return api.WireReply{}, fmt.Errorf("linkkeys tcp: dial %s: %w", c.addr, err)
-	}
-	defer conn.Close()
-	if c.ioTimeout > 0 {
-		_ = conn.SetDeadline(time.Now().Add(c.ioTimeout))
-	}
-	tlsConn := tls.Client(conn, c.tlsConfig())
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		return api.WireReply{}, fmt.Errorf("linkkeys tcp: tls handshake with %s: %w", c.addr, err)
-	}
-	client := transport.NewRpcClient(transport.NewStreamCarrier(tlsConn), false)
-	var auth *string
-	if c.apiKey != "" {
-		auth = &c.apiKey
-	}
-	resp, err := client.Call(service, op, payload, auth)
-	if err != nil {
-		return api.WireReply{}, fmt.Errorf("linkkeys tcp: %s/%s: %w", service, op, err)
-	}
-	return api.WireReply{Variant: resp.Variant, Payload: resp.Payload}, nil
-}
-
-// tlsConfig pins the server cert by SPKI fingerprint rather than trusting a CA
-// chain (linkkeys derives its cert from a domain key and publishes the
-// fingerprints over DNS). InsecureSkipVerify disables Go's chain validation;
-// our VerifyConnection hook re-imposes the pin. In dev (Insecure) we skip the
-// pin too and accept any cert.
-func (c *TCPClient) tlsConfig() *tls.Config {
-	cfg := &tls.Config{
-		ServerName:         c.serverName,
-		InsecureSkipVerify: true, //nolint:gosec // pin enforced in VerifyConnection below
-	}
-	if c.insecure {
-		return cfg
-	}
-	pins := c.fingerprints
-	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 {
-			return fmt.Errorf("linkkeys tcp: server presented no certificate")
-		}
-		got, err := spkiFingerprint(cs.PeerCertificates[0])
-		if err != nil {
-			return fmt.Errorf("linkkeys tcp: fingerprint server cert: %w", err)
-		}
-		for _, want := range pins {
-			if got == want {
-				return nil
+	reply, err := c.rpc.Load().CallReply(ctx, service, op, payload)
+	var binding *regularrp.ChannelBindingError
+	if c.pinDomain != "" && errors.As(err, &binding) {
+		if fps, derr := discoverFingerprints(c.pinDomain); derr == nil {
+			if t, terr := c.newTransport(fps); terr == nil {
+				c.rpc.Store(t)
+				reply, err = t.CallReply(ctx, service, op, payload)
 			}
 		}
-		return fmt.Errorf("linkkeys tcp: server cert fingerprint %s matches no pinned fingerprint", got)
 	}
-	return cfg
+	if err != nil {
+		return api.WireReply{}, fmt.Errorf("linkkeys tcp: %s/%s at %s: %w", service, op, c.addr, err)
+	}
+	return reply, nil
 }
 
-// spkiFingerprint computes linkkeys' cert fingerprint: lowercase hex of
-// SHA-256 over the SubjectPublicKey bit-string bytes (the raw public key, not
-// the full SubjectPublicKeyInfo) — matching liblinkkeys::crypto::fingerprint.
-func spkiFingerprint(cert *x509.Certificate) (string, error) {
-	var spki struct {
-		Algorithm asn1.RawValue
-		PublicKey asn1.BitString
-	}
-	if _, err := asn1.Unmarshal(cert.RawSubjectPublicKeyInfo, &spki); err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(spki.PublicKey.Bytes)
-	return hex.EncodeToString(sum[:]), nil
+func (c *TCPClient) newTransport(fingerprints []string) (*regularrp.PinnedRpcTransport, error) {
+	return regularrp.NewPinnedRpcTransport(regularrp.PinnedRpcTransportOptions{
+		TCPAddress: c.addr, Fingerprints: fingerprints, Domain: c.pinDomain,
+		APIKey: c.apiKey, RequestTimeout: c.timeout,
+	})
 }
 
 // discoverEndpoint reads _linkkeys_apis.<domain> TXT and returns the tcp=
 // host[:port] linkkeys advertises for CSIL-RPC clients.
 func discoverEndpoint(domain string) (string, error) {
-	txts, err := net.LookupTXT("_linkkeys_apis." + domain)
+	txts, err := LookupTXT("_linkkeys_apis." + domain)
 	if err != nil {
 		return "", err
 	}
@@ -351,9 +283,9 @@ func discoverEndpoint(domain string) (string, error) {
 }
 
 // discoverFingerprints reads _linkkeys.<domain> TXT and returns the published
-// fp= server-cert fingerprints (the trust anchor).
+// fp= domain key fingerprints (the trust anchor).
 func discoverFingerprints(domain string) ([]string, error) {
-	txts, err := net.LookupTXT("_linkkeys." + domain)
+	txts, err := LookupTXT("_linkkeys." + domain)
 	if err != nil {
 		return nil, err
 	}

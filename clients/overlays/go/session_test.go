@@ -57,6 +57,12 @@ func TestAppSignerSigns(t *testing.T) {
 	if string(q.Nonce) == string(p.Nonce) {
 		t.Fatal("nonce repeats")
 	}
+	// SignMessage signs in place of Key.
+	s.SignMessage = func(m []byte) ([]byte, error) { return append([]byte("signed:"), m...), nil }
+	c, err := s.Sign(aud)
+	if err != nil || string(c.Signature) != "signed:"+string(PresentationSignatureInput(c.Presentation)) {
+		t.Fatalf("SignMessage signature %q %v", c.Signature, err)
+	}
 	if _, err := (&AppSigner{}).Sign(aud); err == nil {
 		t.Fatal("empty signer signed")
 	}
