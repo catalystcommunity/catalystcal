@@ -2,7 +2,6 @@ package actas
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -197,17 +196,16 @@ func domainRefs(t *testing.T, in []keyVec) []api.DomainPublicKey {
 }
 
 func TestSignScopeSetVerifies(t *testing.T) {
-	seed := make([]byte, 32)
-	for i := range seed {
-		seed[i] = byte(i + 1)
+	pub, seed, _, err := regularrp.NewSigningKeyPair()
+	if err != nil {
+		t.Fatal(err)
 	}
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	own := api.ApplicationRef{SubjectUserId: "catalystcal-account", SubjectDomain: "catalystcal.example", ApplicationId: "catalystcal"}
 	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	v := &Verifier{
 		Own:        own,
 		InstanceID: "catalystcal-1",
-		Signers:    []regularrp.ApplicationSigner{{KeyID: "k1", Algorithm: regularrp.AlgorithmEd25519, PrivateKeyBytes: seed}},
+		Signers:    []regularrp.ApplicationSigner{{KeyID: "k1", Algorithm: regularrp.AlgorithmMlDsa65, PrivateKeyBytes: seed[:]}},
 		Now:        func() time.Time { return now },
 	}
 	raw, err := v.SignScopeSet(context.Background(), ScopeSetRequest{
@@ -224,7 +222,7 @@ func TestSignScopeSetVerifies(t *testing.T) {
 		t.Fatalf("signer instance %q", signed.SignerInstanceId)
 	}
 	keys := []regularrp.ApplicationKeyRef{{
-		KeyID: "k1", KeyUsage: regularrp.KeyUsageSign, Algorithm: regularrp.AlgorithmEd25519, PublicKey: pub,
+		KeyID: "k1", KeyUsage: regularrp.KeyUsageSign, Algorithm: regularrp.AlgorithmMlDsa65, PublicKey: pub,
 		Fingerprint: regularrp.Fingerprint(pub), CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
 	}}
 	set, err := regularrp.VerifyScopeSet(signed, own, keys, regularrp.AcceptBeforeRevocation)

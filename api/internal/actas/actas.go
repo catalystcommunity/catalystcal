@@ -106,7 +106,7 @@ type KeySource interface {
 }
 
 // AppKeys is the JSON file named by CATALYSTCAL_ACT_AS_APP_KEYS_FILE: catalystcal's
-// LinkKeys application identity and its Ed25519 signing keys.
+// LinkKeys application identity and its signing keys.
 type AppKeys struct {
 	Domain        string       `json:"domain"`
 	UserID        string       `json:"user_id"`
@@ -115,10 +115,42 @@ type AppKeys struct {
 	SigningKeys   []SigningKey `json:"signing_keys"`
 }
 
-// SigningKey is one Ed25519 key: its key id and its 32-byte seed in hex.
+// SigningKey is one signing key: its key id, its algorithm, and its 32-byte
+// seed in hex.
 type SigningKey struct {
-	KeyID   string `json:"key_id"`
-	SeedHex string `json:"seed_hex"`
+	KeyID string `json:"key_id"`
+	// Algorithm is AlgMLDSA65 or AlgEd25519. A file from before the
+	// post-quantum change has no algorithm: its keys are Ed25519.
+	Algorithm string `json:"algorithm,omitempty"`
+	SeedHex   string `json:"seed_hex"`
+}
+
+// The algorithm names of the key file.
+const (
+	AlgMLDSA65 = "ml_dsa_65"
+	AlgEd25519 = "ed25519"
+)
+
+func (k SigningKey) held() (regularrp.HeldApplicationKey, error) {
+	out := regularrp.HeldApplicationKey{KeyID: k.KeyID, KeyUsage: regularrp.KeyUsageSign}
+	if k.KeyID == "" {
+		return out, errors.New("act-as signing key without key_id")
+	}
+	switch k.Algorithm {
+	case AlgMLDSA65:
+		out.Algorithm = regularrp.AlgorithmMlDsa65
+	case AlgEd25519, "":
+		out.Algorithm = regularrp.AlgorithmEd25519
+	default:
+		return out, fmt.Errorf("act-as signing key %q: unknown algorithm %q", k.KeyID, k.Algorithm)
+	}
+	seed, err := hex.DecodeString(k.SeedHex)
+	if err != nil || len(seed) != len(out.Seed) {
+		return out, fmt.Errorf("act-as signing key %q: seed_hex must be 32 bytes of hex", k.KeyID)
+	}
+	copy(out.Seed[:], seed)
+	out.PublicKey, err = regularrp.SigningPublicKey(out.Algorithm, out.Seed)
+	return out, err
 }
 
 // LoadAppKeys reads and checks the application key file that
@@ -130,8 +162,8 @@ type SigningKey struct {
 //	  "user_id":        "018f...",                   // that account's LinkKeys user id
 //	  "application_id": "catalystcal",                      // catalystcal's application id
 //	  "instance_id":    "catalystcal-prod-1",               // this enrolled instance
-//	  "signing_keys": [                              // every CURRENT Ed25519 signing key
-//	    {"key_id": "k-2026-10", "seed_hex": "<64 hex chars: the 32-byte Ed25519 seed>"}
+//	  "signing_keys": [                              // every CURRENT signing key
+//	    {"key_id": "k-2026-12-1", "algorithm": "ml_dsa_65", "seed_hex": "<64 hex chars: the 32-byte seed>"}
 //	  ]
 //	}
 //
@@ -165,18 +197,38 @@ func (k AppKeys) Ref() api.ApplicationRef {
 
 // Signers converts the keys for the SDK.
 func (k AppKeys) Signers() ([]regularrp.ApplicationSigner, error) {
-	out := make([]regularrp.ApplicationSigner, 0, len(k.SigningKeys))
-	for _, sk := range k.SigningKeys {
-		seed, err := hex.DecodeString(sk.SeedHex)
-		if err != nil || len(seed) != 32 {
-			return nil, fmt.Errorf("act-as signing key %q: seed_hex must be 32 bytes of hex", sk.KeyID)
-		}
-		if sk.KeyID == "" {
-			return nil, errors.New("act-as signing key without key_id")
-		}
-		out = append(out, regularrp.ApplicationSigner{KeyID: sk.KeyID, Algorithm: regularrp.AlgorithmEd25519, PrivateKeyBytes: seed})
+	held, err := k.held()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]regularrp.ApplicationSigner, 0, len(held))
+	for _, h := range held {
+		out = append(out, h.Signer())
 	}
 	return out, nil
+}
+
+func (k AppKeys) held() ([]regularrp.HeldApplicationKey, error) {
+	out := make([]regularrp.HeldApplicationKey, 0, len(k.SigningKeys))
+	for _, sk := range k.SigningKeys {
+		h, err := sk.held()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+// HasClassicalKeys reports whether a key is Ed25519. LinkKeys refuses
+// Ed25519 signatures from 2027-01-21. MigrateAppKeys replaces the keys.
+func (k AppKeys) HasClassicalKeys() bool {
+	for _, sk := range k.SigningKeys {
+		if sk.Algorithm != AlgMLDSA65 {
+			return true
+		}
+	}
+	return false
 }
 
 // Verifier is the SDK-backed Provider.

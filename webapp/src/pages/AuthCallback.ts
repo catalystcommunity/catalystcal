@@ -1,11 +1,12 @@
 /**
- * /auth/callback: LinkKeys sends the browser here with a sealed
- * `encrypted_token`. AuthService.complete opens it and returns our bearer.
+ * /auth/callback: LinkKeys posts a sealed token to this URL. The API answers
+ * the POST with a page that puts the token in sessionStorage and opens this
+ * route. AuthService.complete opens the token and returns our bearer.
  * `domain` is the identity domain that /api/v1/auth/start put on the
  * callback URL.
  */
 import { authClient } from "~/data/clients";
-import { finishLogin, takeAuthReturnTo } from "~/lib/session";
+import { finishLogin, takeAuthReturnTo, takeSealedToken } from "~/lib/session";
 import { currentRoute, navigate } from "~/app/router";
 import { errorMessage } from "~/transport/csilrpc";
 import { CalElement, define } from "~/ui/element";
@@ -32,7 +33,7 @@ export class AuthCallback extends CalElement {
 
   async #complete(): Promise<void> {
     const query = currentRoute().query;
-    const token = query.get("encrypted_token") ?? "";
+    const token = takeSealedToken();
     if (!token) {
       this.#fail(query.get("error") || "The identity provider did not send a sign-in token.");
       return;

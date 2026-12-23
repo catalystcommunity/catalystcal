@@ -12,7 +12,8 @@ application keys, backups, and upgrades.
 | Web | `containers.catalystsquad.com/public/catalystcal/web:<version>` | 8080 | None |
 
 The web container (Caddy) serves the SPA. It also sends `/api/*` and
-`/ics/*` to the API (`CATALYSTCAL_API_UPSTREAM`, default `api:7080`).
+`/ics/*`, and each `POST /auth/callback`, to the API
+(`CATALYSTCAL_API_UPSTREAM`, default `api:7080`).
 
 ### Public paths
 
@@ -20,7 +21,7 @@ The web container (Caddy) serves the SPA. It also sends `/api/*` and
 | --- | --- | --- |
 | `/api/*` | API | CSIL-RPC (`/api/csil/v1/rpc`), sign-in start, health |
 | `/ics/*` | API | iCalendar feeds. Must be public: Apple, Google, and Outlook fetch them with no session. |
-| everything else | Web | The SPA, including `/auth/callback` |
+| everything else | Web | The SPA. `/auth/callback` must go here: a `GET` is the SPA, and the web container sends a `POST` to the API. |
 
 Do not make the ops port (7081) public. It is for probes only.
 
@@ -49,7 +50,7 @@ The API reads `CATALYSTCAL_*` environment variables.
 | `CATALYSTCAL_DB_PATH` | no | SQLite file. Use `/data/catalystcal.db` in a container. |
 | `CATALYSTCAL_JWT_SECRET` | **yes** | Token signing key. 32 bytes or more in prod. |
 | `CATALYSTCAL_PUBLIC_URL` | no | The URL that people open, for example `https://catalystcal.example.com` |
-| `CATALYSTCAL_CALLBACK_URL` | no | The SPA sign-in callback: `<public URL>/auth/callback` |
+| `CATALYSTCAL_CALLBACK_URL` | no | The sign-in callback: `<public URL>/auth/callback` |
 | `CATALYSTCAL_DEV_AUTH_ENABLED` | no | Dev sign-in page. Works only with `CATALYSTCAL_ENV` `dev` or `nonprod`. Keep `false` in prod. |
 | `CATALYSTCAL_ALLOWED_DOMAINS` | no | Comma-separated LinkKeys domains that can sign in |
 | `CATALYSTCAL_ALLOWED_USERS` | no | Comma-separated LinkKeys accounts that can sign in |
@@ -61,15 +62,14 @@ The API reads `CATALYSTCAL_*` environment variables.
 | `CATALYSTCAL_LINKKEYS_APPLICATION_ID` | no | Expected application ID in a verified sign-in assertion. If empty, use the ID in the act-as key file when available. |
 | `CATALYSTCAL_LINKKEYS_PKI_API_KEY` | **yes** | RP API key |
 | `CATALYSTCAL_LINKKEYS_TCP_ADDR` | no | RP CSIL-RPC/TCP `host:port`. Empty: DNS discovery. |
-| `CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS` | no | Pinned SHA-256 certificate fingerprints. Empty: DNS discovery. |
-| `CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE` | no | Skip fingerprint pinning. Dev only. |
+| `CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS` | no | Pinned fingerprints of the RP domain keys (the `fp=` values of its `_linkkeys` TXT record). Empty: DNS discovery. |
 | `CATALYSTCAL_SUBSCRIPTION_REFRESH_MINUTES` | no | How often catalystcal fetches subscribed calendars |
 | `CATALYSTCAL_TRASH_RETENTION_DAYS` | no | How long a deleted event stays restorable (1 to 365, default 30) |
 | `CATALYSTCAL_SUBSCRIPTION_ALLOW_PRIVATE` | no | Let subscriptions fetch private network addresses. Keep `false` on a shared instance. |
 | `CATALYSTCAL_ACT_AS_APP_KEYS_FILE` | file is **secret** | Path to the act-as application keys JSON file |
 | `CATALYSTCAL_ACT_AS_MAX_PRESENTATION_AGE_SECONDS` | no | The oldest act-as presentation that catalystcal accepts |
 | `CATALYSTCAL_ACT_AS_HOME_TCP_ADDR` | no | The LinkKeys TCP server of the home domain of catalystcal's application account. The API renews its key attestations there. Default: `CATALYSTCAL_LINKKEYS_TCP_ADDR`. |
-| `CATALYSTCAL_ACT_AS_HOME_TCP_FINGERPRINTS` | no | The TLS key fingerprints of that server. Set it with `CATALYSTCAL_ACT_AS_HOME_TCP_ADDR`. Default: `CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS`. |
+| `CATALYSTCAL_ACT_AS_HOME_TCP_FINGERPRINTS` | no | The domain key fingerprints of that server. Set it with `CATALYSTCAL_ACT_AS_HOME_TCP_ADDR`. Default: `CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS`. |
 | `CATALYSTCAL_ALLOWED_APPLICATIONS` | no | Comma-separated applications that can sign in as themselves: `<subject_user_id>@<domain>/<application_id>`. Needs the act-as keys file. |
 | `CATALYSTCAL_APP_PRESENTATION_MAX_AGE_SECONDS` | no | The oldest application presentation that catalystcal accepts (1 to 900, default 300) |
 | `CATALYSTCAL_APP_BEARER_TTL_SECONDS` | no | The life of an application bearer (1 to 3600, default 900) |
@@ -189,14 +189,14 @@ Set these values (Helm `config.linkkeys.*`):
 - The callback URL: `<public URL>/auth/callback`. It must use `https`.
   LinkKeys refuses an `http` callback (`callback_not_https`). The callback
   host does not have to be in the RP domain. The user's IDP must run
-  LinkKeys 0.16.7 or later for a callback host outside the RP domain.
+  LinkKeys 0.17.0 or later for a callback host outside the RP domain.
 - Set `config.linkkeys.applicationId` if catalystcal must check for a
   specific application ID. By default it checks the ID in the act-as key
   file when that file is configured.
 
 ### Consent for each application
 
-Use LinkKeys 0.16.11 for the RP and IDP. The RP gets the application ID
+Use LinkKeys 0.17.0 or later for the RP and IDP. The RP gets the application ID
 from the account that owns the API key. Give the account a display name
 that users recognize on the consent screen, such as "CatalystCal".
 
@@ -223,6 +223,33 @@ required claim is missing from an earlier grant. LinkKeys approves a new
 optional claim silently and does not release it. When a person has no
 handle, the consent screen asks for one. A person who declines the handle
 cannot sign in.
+
+### Post-quantum LinkKeys
+
+catalystcal needs LinkKeys 0.17.0 or later on the RP and on each
+IDP. Earlier LinkKeys servers do not work:
+
+- The API proves the RP server with an ML-DSA-65 domain key over the TLS
+  channel (`Handshake/bind`). An earlier server does not have this operation.
+- Signed requests and sealed tokens are too large for URLs. The API sends
+  the browser to the IDP with a form `POST`, and the IDP sends the browser
+  back with a form `POST` to the callback URL.
+
+To upgrade an instance:
+
+1. Upgrade the LinkKeys server first.
+2. If you set `linkkeysRp.tcpFingerprints`, put the old and the new `fp=`
+   values in it (the LinkKeys transition record). Remove the old values
+   after LinkKeys activates the new keys. With DNS discovery, do nothing:
+   the API reads DNS again when the server proves a key that it does not know.
+   Do the same for `actAs.homeTcpFingerprints`. The act-as connection
+   does not use DNS discovery.
+3. Upgrade catalystcal.
+4. If you use act-as, replace the application keys. See
+   [Replace Ed25519 application keys](#replace-ed25519-application-keys).
+
+`CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE` was removed. If it is `true`, the
+API does not start.
 
 Then select how the API reaches an RP.
 
@@ -265,7 +292,7 @@ The in-cluster RP has the same shape as the one in the longhouse chart.
 ## Act-as application keys
 
 A LinkKeys act-as grant lets another application act as a catalystcal user. For
-this, catalystcal needs its own LinkKeys application identity and Ed25519 signing
+this, catalystcal needs its own LinkKeys application identity and ML-DSA-65 signing
 keys. The API reads them from a JSON file (`CATALYSTCAL_ACT_AS_APP_KEYS_FILE`).
 The file contains private key seeds. Treat it as a secret.
 
@@ -283,7 +310,7 @@ Without the file, the API works, but act-as grants do not.
      --api-key-file ./account-api-key
    ```
 
-   `generate` writes three Ed25519 signing keys (mode 0600). It does not
+   `generate` writes three ML-DSA-65 signing keys (mode 0600). It does not
    replace a file. The TCP address and the fingerprints are in the
    `_linkkeys_apis` and `_linkkeys` TXT records of the domain.
 2. Make a Secret from the file:
@@ -319,6 +346,27 @@ it sends no API key. If the renewal fails for a day, consent screens and
 application sign-in stop working. Look for "act-as key attestation
 renewal failed" in the API log. `catalystcal app-keys renew` renews by
 hand.
+
+### Replace Ed25519 application keys
+
+A key file from before the post-quantum change has Ed25519 keys (no
+`algorithm` field). LinkKeys refuses Ed25519 signatures from 2027-01-21.
+Replace the keys before that date. After it, you must enroll a new instance.
+The API logs a warning at start while the file has Ed25519 keys.
+
+1. Get the key file from your secret store. Keep a copy.
+2. Replace the keys. The command changes the file and revokes the Ed25519
+   keys at the home domain:
+
+   ```sh
+   catalystcal app-keys migrate --file ./act-as-app-keys.json \
+     --tcp-addr linkkeys.example.com:4987 --fingerprints <fp>[,<fp>]
+   ```
+
+   After an error, run the command again with the same file. The file has
+   the seeds of the new keys. Do not go back to the copy.
+3. Put the new file in the Secret at once, and restart the API. Until then,
+   the API signs with revoked keys, and act-as consent does not work.
 
 ## Application principals
 
@@ -362,8 +410,8 @@ What catalystcal checks, in this order:
    the keys of any instance.
 6. The RP resolves the signer instance. A stale RP answer is refused with
    503: it is not current proof of the key.
-7. The key is a usable Ed25519 signing key (`KeyForUse`).
-8. The Ed25519 signature verifies over CBOR([`catalystcal-application-presentation-v1`, presentation]).
+7. The key is a usable signing key: ML-DSA-65, or Ed25519 until 2027-01-21.
+8. The signature verifies over CBOR([`catalystcal-application-presentation-v1`, presentation]).
 9. The nonce was not used before. catalystcal keeps it for the maximum age
    plus two times the skew.
 

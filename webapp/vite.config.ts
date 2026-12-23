@@ -32,6 +32,12 @@ export default defineConfig({
     proxy: {
       "/api": { target: api, changeOrigin: false },
       "/ics": { target: api, changeOrigin: false },
+      // LinkKeys posts the sign-in token here. A GET is an SPA route.
+      "/auth/callback": {
+        target: api,
+        changeOrigin: false,
+        bypass: (req) => (req.method === "POST" ? undefined : "/index.html"),
+      },
     },
   },
   build: {

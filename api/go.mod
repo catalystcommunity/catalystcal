@@ -6,7 +6,7 @@ replace github.com/catalystcommunity/catalystcal/coredb => ../coredb
 
 require (
 	github.com/catalystcommunity/catalystcal/coredb v0.0.0-00010101000000-000000000000
-	github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261125192355-e7cfb3d61d89
+	github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261223043241-06283de50e88
 	github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608
 	github.com/fxamacker/cbor/v2 v2.9.2
 	github.com/oklog/ulid/v2 v2.1.2
@@ -19,6 +19,7 @@ require (
 
 require (
 	github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74 // indirect
+	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

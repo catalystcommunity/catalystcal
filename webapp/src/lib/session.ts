@@ -133,6 +133,20 @@ export function takeAuthReturnTo(): string {
   return target.startsWith("/") && !target.startsWith("//") ? target : "/";
 }
 
+/** The API's callback page writes this key (api/internal/httpapi/browserpages.go). */
+const SEALED_TOKEN_KEY = "catalystcal.auth.token";
+
+/** Read the sealed sign-in token one time, or "". */
+export function takeSealedToken(): string {
+  try {
+    const token = sessionStorage.getItem(SEALED_TOKEN_KEY) ?? "";
+    sessionStorage.removeItem(SEALED_TOKEN_KEY);
+    return token;
+  } catch {
+    return "";
+  }
+}
+
 export const AUTH_START_URL = "/api/v1/auth/start";
 
 const LOGIN_NAME_KEY = "catalystcal.login.name";

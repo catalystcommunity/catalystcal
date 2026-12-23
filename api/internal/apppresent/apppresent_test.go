@@ -2,7 +2,6 @@ package apppresent
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -49,16 +48,35 @@ func (f *fakeResolver) Resolve(_ context.Context, ref regularrp.InstanceRef, _ *
 
 type testKey struct {
 	id   string
-	priv ed25519.PrivateKey
+	seed [32]byte
 }
 
 func newKey(t *testing.T, id string, seedByte byte) testKey {
 	t.Helper()
-	seed := make([]byte, ed25519.SeedSize)
-	for i := range seed {
-		seed[i] = seedByte
+	k := testKey{id: id}
+	for i := range k.seed {
+		k.seed[i] = seedByte
 	}
-	return testKey{id: id, priv: ed25519.NewKeyFromSeed(seed)}
+	return k
+}
+
+// mlDSASign signs message with an ML-DSA-65 seed through the SDK.
+func mlDSASign(seed [32]byte, message []byte) []byte {
+	proof, err := regularrp.NewApplicationGranteeSigner("test", regularrp.ApplicationSigner{
+		KeyID: "test", Algorithm: regularrp.AlgorithmMlDsa65, PrivateKeyBytes: seed[:],
+	}).Prove(message)
+	if err != nil {
+		panic(err)
+	}
+	return proof.Signature.Signature
+}
+
+func mlDSAPublic(seed [32]byte) []byte {
+	pub, err := regularrp.SigningPublicKey(regularrp.AlgorithmMlDsa65, seed)
+	if err != nil {
+		panic(err)
+	}
+	return pub
 }
 
 func attested(k testKey, usage api.KeyUsage, alg api.KeyAlgorithm, kind regularrp.KeyStatusKind) regularrp.VerifiedApplicationKey {
@@ -66,7 +84,7 @@ func attested(k testKey, usage api.KeyUsage, alg api.KeyAlgorithm, kind regularr
 		Attestation: api.ApplicationKeyAttestation{
 			SubjectUserId: signer.SubjectUserID, SubjectDomain: signer.SubjectDomain, ApplicationId: signer.ApplicationID,
 			InstanceId: instance, KeyId: k.id, KeyUsage: usage, Algorithm: alg,
-			PublicKey: k.priv.Public().(ed25519.PublicKey),
+			PublicKey: mlDSAPublic(k.seed),
 		},
 		Status: regularrp.KeyStatus{Kind: kind},
 	}
@@ -102,7 +120,7 @@ func sign(t *testing.T, k testKey, p csil.ApplicationPresentation) csil.SignedAp
 	return csil.SignedApplicationPresentation{
 		Presentation:  raw,
 		SignedByKeyId: k.id,
-		Signature:     ed25519.Sign(k.priv, SignatureInput(raw)),
+		Signature:     mlDSASign(k.seed, SignatureInput(raw)),
 	}
 }
 
@@ -113,7 +131,7 @@ func verifier(r KeyResolver) *Verifier {
 
 func TestVerifyAccepts(t *testing.T) {
 	k := newKey(t, "k1", 1)
-	r := &fakeResolver{keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusUsable)}}
+	r := &fakeResolver{keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusUsable)}}
 	got, err := verifier(r).Verify(context.Background(), sign(t, k, presentation(nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +151,7 @@ func TestVerifyAccepts(t *testing.T) {
 func TestVerifyRefuses(t *testing.T) {
 	k := newKey(t, "k1", 1)
 	other := newKey(t, "k2", 2)
-	usable := []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusUsable)}
+	usable := []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusUsable)}
 
 	cases := []struct {
 		name   string
@@ -180,13 +198,13 @@ func TestVerifyRefuses(t *testing.T) {
 				in = append(in, "linkkeys-act-as-presentation-v1alpha"...)
 				in = append(in, cborHead(2, uint64(len(s.Presentation)))...)
 				in = append(in, s.Presentation...)
-				s.Signature = ed25519.Sign(k.priv, in)
+				s.Signature = mlDSASign(k.seed, in)
 				return s
 			}},
 		{name: "unsigned payload", keys: usable, want: ErrRefused, reason: "signature",
 			signed: func() csil.SignedApplicationPresentation {
 				s := sign(t, k, presentation(nil))
-				s.Signature = ed25519.Sign(k.priv, s.Presentation)
+				s.Signature = mlDSASign(k.seed, s.Presentation)
 				return s
 			}},
 		{name: "tampered bytes", keys: usable, want: ErrRefused, reason: "signature",
@@ -211,15 +229,15 @@ func TestVerifyRefuses(t *testing.T) {
 		{name: "wrong algorithm", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmX25519, regularrp.KeyStatusUsable)},
 			want: ErrRefused, reason: "not usable",
 			signed: func() csil.SignedApplicationPresentation { return sign(t, k, presentation(nil)) }},
-		{name: "revoked key", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusRevoked)},
+		{name: "revoked key", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusRevoked)},
 			want: ErrRefused, reason: "not usable",
 			signed: func() csil.SignedApplicationPresentation { return sign(t, k, presentation(nil)) }},
 		{name: "revocation list", keys: usable, revoke: map[string]bool{"k1": true}, want: ErrRefused, reason: "not usable",
 			signed: func() csil.SignedApplicationPresentation { return sign(t, k, presentation(nil)) }},
-		{name: "expired attestation", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusAttestationExpired)},
+		{name: "expired attestation", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusAttestationExpired)},
 			want: ErrRefused, reason: "not usable",
 			signed: func() csil.SignedApplicationPresentation { return sign(t, k, presentation(nil)) }},
-		{name: "expired key", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusKeyExpired)},
+		{name: "expired key", keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusKeyExpired)},
 			want: ErrRefused, reason: "not usable",
 			signed: func() csil.SignedApplicationPresentation { return sign(t, k, presentation(nil)) }},
 		{name: "not decodable", keys: usable, want: ErrRefused, reason: "decode",
@@ -245,7 +263,7 @@ func TestVerifyRefuses(t *testing.T) {
 
 func TestVerifyStaleAndUnresolved(t *testing.T) {
 	k := newKey(t, "k1", 1)
-	usable := []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusUsable)}
+	usable := []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusUsable)}
 	r := &fakeResolver{keys: usable, freshness: regularrp.FreshnessStale}
 	if _, err := verifier(r).Verify(context.Background(), sign(t, k, presentation(nil))); !errors.Is(err, ErrStale) {
 		t.Fatalf("stale: %v", err)
@@ -263,7 +281,7 @@ func TestVerifyStaleAndUnresolved(t *testing.T) {
 // another account is refused.
 func TestVerifyNotAllowed(t *testing.T) {
 	k := newKey(t, "k1", 1)
-	r := &fakeResolver{keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519, regularrp.KeyStatusUsable)}}
+	r := &fakeResolver{keys: []regularrp.VerifiedApplicationKey{attested(k, regularrp.KeyUsageSign, regularrp.AlgorithmMlDsa65, regularrp.KeyStatusUsable)}}
 	v := verifier(r)
 	v.Allowed = []Ref{{SubjectUserID: "someone-else", SubjectDomain: "longhouse.example", ApplicationID: "longhouse"}}
 	if _, err := v.Verify(context.Background(), sign(t, k, presentation(nil))); !errors.Is(err, ErrNotAllowed) {

@@ -46,13 +46,12 @@ type Config struct {
 	BearerTTL  time.Duration
 	SessionTTL time.Duration
 
-	LinkkeysIDPDomain        string
-	LinkkeysIDPURL           string
-	LinkkeysRPDomain         string
-	LinkkeysPKIAPIKey        string
-	LinkkeysTCPAddr          string
-	LinkkeysTCPFingerprints  []string
-	LinkkeysTCPAllowInsecure bool
+	LinkkeysIDPDomain       string
+	LinkkeysIDPURL          string
+	LinkkeysRPDomain        string
+	LinkkeysPKIAPIKey       string
+	LinkkeysTCPAddr         string
+	LinkkeysTCPFingerprints []string
 	// LinkkeysApplicationID is the expected ID in a verified assertion.
 	// It defaults to the ID in the act-as key file when available.
 	LinkkeysApplicationID string
@@ -101,14 +100,13 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		BearerTTL:      time.Duration(r.int("CATALYSTCAL_BEARER_TTL_SECONDS", 43200)) * time.Second,
 		SessionTTL:     time.Duration(r.int("CATALYSTCAL_SESSION_TTL_HOURS", 720)) * time.Hour,
 
-		LinkkeysIDPDomain:        strings.ToLower(r.str("CATALYSTCAL_LINKKEYS_IDP_DOMAIN", "")),
-		LinkkeysIDPURL:           strings.TrimRight(r.str("CATALYSTCAL_LINKKEYS_IDP_URL", ""), "/"),
-		LinkkeysRPDomain:         strings.ToLower(r.str("CATALYSTCAL_LINKKEYS_RP_DOMAIN", "")),
-		LinkkeysPKIAPIKey:        getenv("CATALYSTCAL_LINKKEYS_PKI_API_KEY"),
-		LinkkeysTCPAddr:          r.str("CATALYSTCAL_LINKKEYS_TCP_ADDR", ""),
-		LinkkeysTCPFingerprints:  r.list("CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS"),
-		LinkkeysTCPAllowInsecure: r.bool("CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE"),
-		LinkkeysApplicationID:    r.str("CATALYSTCAL_LINKKEYS_APPLICATION_ID", ""),
+		LinkkeysIDPDomain:       strings.ToLower(r.str("CATALYSTCAL_LINKKEYS_IDP_DOMAIN", "")),
+		LinkkeysIDPURL:          strings.TrimRight(r.str("CATALYSTCAL_LINKKEYS_IDP_URL", ""), "/"),
+		LinkkeysRPDomain:        strings.ToLower(r.str("CATALYSTCAL_LINKKEYS_RP_DOMAIN", "")),
+		LinkkeysPKIAPIKey:       getenv("CATALYSTCAL_LINKKEYS_PKI_API_KEY"),
+		LinkkeysTCPAddr:         r.str("CATALYSTCAL_LINKKEYS_TCP_ADDR", ""),
+		LinkkeysTCPFingerprints: r.list("CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS"),
+		LinkkeysApplicationID:   r.str("CATALYSTCAL_LINKKEYS_APPLICATION_ID", ""),
 
 		SubscriptionRefresh:      time.Duration(r.int("CATALYSTCAL_SUBSCRIPTION_REFRESH_MINUTES", 30)) * time.Minute,
 		SubscriptionAllowPrivate: r.bool("CATALYSTCAL_SUBSCRIPTION_ALLOW_PRIVATE"),
@@ -126,6 +124,9 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	}
 	if c.CallbackURL == "" && c.PublicURL != "" {
 		c.CallbackURL = c.PublicURL + "/auth/callback"
+	}
+	if r.bool("CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE") {
+		return nil, fmt.Errorf("CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE was removed: set CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS to the fp= values of the LinkKeys server")
 	}
 	if r.err != nil {
 		return nil, r.err

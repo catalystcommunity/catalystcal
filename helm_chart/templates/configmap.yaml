@@ -63,9 +63,6 @@ data:
   {{- with $rp.tcpFingerprints }}
   CATALYSTCAL_LINKKEYS_TCP_FINGERPRINTS: {{ . | quote }}
   {{- end }}
-  {{- if $rp.tcpAllowInsecure }}
-  CATALYSTCAL_LINKKEYS_TCP_ALLOW_INSECURE: "true"
-  {{- end }}
   {{- if .Values.actAs.enabled }}
   CATALYSTCAL_ACT_AS_APP_KEYS_FILE: {{ printf "%s/%s" (trimSuffix "/" .Values.actAs.mountPath) .Values.actAs.secretKey | quote }}
   {{- with .Values.actAs.allowedApplications }}

@@ -2,7 +2,6 @@ package linkkeys
 
 import (
 	"errors"
-	"net/url"
 	"testing"
 )
 
@@ -58,23 +57,5 @@ func TestResolveBrowserBase(t *testing.T) {
 		if got := ResolveBrowserBase(domain); got != want {
 			t.Fatalf("ResolveBrowserBase(%q) = %q, want %q", domain, got, want)
 		}
-	}
-}
-
-func TestAuthorizeURL(t *testing.T) {
-	got, err := AuthorizeURL("https://login.example/lk", "sig+/=", "tod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, _ := url.Parse(got)
-	if u.Host != "login.example" || u.Path != "/lk/auth/authorize" {
-		t.Fatalf("url = %s", got)
-	}
-	if u.Query().Get("signed_request") != "sig+/=" || u.Query().Get("username") != "tod" {
-		t.Fatalf("query = %s", u.RawQuery)
-	}
-	got, _ = AuthorizeURL("https://login.example", "s", "")
-	if u, _ := url.Parse(got); u.Query().Has("username") {
-		t.Fatalf("empty username was sent: %s", got)
 	}
 }

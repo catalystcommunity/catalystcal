@@ -45,7 +45,7 @@ config:
   devAuthEnabled: false
   # The public URL of this instance, for example https://catalystcal.example.com.
   publicUrl: ""
-  # The SPA sign-in callback. Empty: <publicUrl>/auth/callback.
+  # The sign-in callback. Empty: <publicUrl>/auth/callback.
   callbackUrl: ""
   # Comma-separated. Limit sign-in to these LinkKeys domains or accounts.
   allowedDomains: ""
@@ -92,7 +92,7 @@ secrets:
 
 # ---------------------------------------------------------------------------
 # Act-as application keys (optional). A JSON file with the catalystcal LinkKeys
-# application identity and its Ed25519 signing key seeds. The chart mounts
+# application identity and its signing key seeds. The chart mounts
 # it read-only and sets CATALYSTCAL_ACT_AS_APP_KEYS_FILE.
 #
 # The same file names catalystcal's identity for application sign-in
@@ -147,7 +147,7 @@ linkkeysRp:
   image:
     repository: containers.catalystsquad.com/public/catalystcommunity/linkkeys
     pullPolicy: IfNotPresent
-    tag: "0.16.11"
+    tag: "0.17.0"
   # HTTPS port of the in-cluster RP (B).
   port: 8443
   # CSIL-RPC/TCP port of the in-cluster RP (B).
@@ -159,10 +159,9 @@ linkkeysRp:
   # host:port of the CSIL-RPC/TCP endpoint. Empty: the in-cluster RP (B),
   # else DNS discovery (A).
   tcpAddr: ""
-  # Comma-separated pinned SHA-256 SPKI fingerprints. Empty: DNS discovery.
+  # Comma-separated pinned fingerprints of the RP domain keys (the fp=
+  # values of its _linkkeys TXT record). Empty: DNS discovery.
   tcpFingerprints: ""
-  # Skip fingerprint pinning. Dev clusters only.
-  tcpAllowInsecure: false
   extraEnv: []
   resources: {}
 

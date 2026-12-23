@@ -242,7 +242,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, st *store.Store) (*servi
 	return deps, nil
 }
 
-// buildPKI makes the LinkKeys RP client (CSIL-RPC over TCP+TLS), or nil
+// buildPKI makes the LinkKeys RP client (CSIL-RPC over TCP), or nil
 // when it is not configured.
 func buildPKI(cfg *config.Config) services.PKIClient {
 	if cfg.LinkkeysIDPDomain == "" && cfg.LinkkeysTCPAddr == "" {
@@ -254,7 +254,6 @@ func buildPKI(cfg *config.Config) services.PKIClient {
 		ApplicationID: signInApplicationID(cfg),
 		Addr:          cfg.LinkkeysTCPAddr,
 		Fingerprints:  cfg.LinkkeysTCPFingerprints,
-		Insecure:      cfg.LinkkeysTCPAllowInsecure,
 	})
 	if err != nil {
 		log.WithError(err).Error("LinkKeys RP client init failed; Complete answers 503")
@@ -286,9 +285,12 @@ func attestationRenewer(cfg *config.Config) (func(context.Context), error) {
 	if err != nil {
 		return nil, err
 	}
+	if keys.HasClassicalKeys() {
+		log.Warn("the act-as key file has Ed25519 keys; LinkKeys refuses them from 2027-01-21: run `catalystcal app-keys migrate`")
+	}
 	addr, fps := cfg.ActAsHome()
 	t, err := regularrp.NewPinnedRpcTransport(regularrp.PinnedRpcTransportOptions{
-		TCPAddress: addr, Fingerprints: fps, APIKey: "application-signature",
+		TCPAddress: addr, Fingerprints: fps,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("act-as key renewal needs CATALYSTCAL_ACT_AS_HOME_TCP_ADDR and CATALYSTCAL_ACT_AS_HOME_TCP_FINGERPRINTS (default: the RP TCP values): %w", err)

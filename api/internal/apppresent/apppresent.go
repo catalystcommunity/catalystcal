@@ -11,7 +11,6 @@ package apppresent
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -192,8 +191,8 @@ func (v *Verifier) Verify(ctx context.Context, signed csil.SignedApplicationPres
 	if len(p.Nonce) < MinNonceBytes || len(p.Nonce) > MaxNonceBytes {
 		return Verified{}, refused(fmt.Sprintf("nonce must have %d to %d bytes", MinNonceBytes, MaxNonceBytes))
 	}
-	if signed.SignedByKeyId == "" || len(signed.Signature) != ed25519.SignatureSize {
-		return Verified{}, refused("signed_by_key_id and a 64-byte signature are required")
+	if signed.SignedByKeyId == "" || len(signed.Signature) == 0 {
+		return Verified{}, refused("signed_by_key_id and signature are required")
 	}
 	if !v.allowed(signer) {
 		return Verified{}, ErrNotAllowed
@@ -215,12 +214,12 @@ func (v *Verifier) Verify(ctx context.Context, signed csil.SignedApplicationPres
 	if res.Freshness == regularrp.FreshnessStale {
 		return Verified{}, ErrStale
 	}
-	key, err := res.Keys.KeyForUse(signed.SignedByKeyId, regularrp.KeyUsageSign, regularrp.AlgorithmEd25519)
+	key, err := res.Keys.SigningKeyForUse(signed.SignedByKeyId)
 	if err != nil {
 		return Verified{}, refused("signing key is not usable: " + err.Error())
 	}
-	if len(key.PublicKey) != ed25519.PublicKeySize ||
-		!ed25519.Verify(ed25519.PublicKey(key.PublicKey), SignatureInput(signed.Presentation), signed.Signature) {
+	// ML-DSA-65, or Ed25519 until the SDK's classical sunset (2027-01-21).
+	if err := regularrp.VerifySignature(key.Algorithm, key.PublicKey, SignatureInput(signed.Presentation), signed.Signature); err != nil {
 		return Verified{}, refused("signature does not verify")
 	}
 	return Verified{Signer: signer, InstanceID: p.SignerInstanceId, Nonce: hex.EncodeToString(p.Nonce), PresentedAt: at}, nil

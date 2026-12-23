@@ -72,20 +72,3 @@ func ResolveBrowserBase(domain string) string {
 	}
 	return "https://" + domain
 }
-
-// AuthorizeURL builds the IDP browser URL: <base>/auth/authorize with the
-// signed request and, when known, the username for the login form.
-func AuthorizeURL(base, signedRequest, username string) (string, error) {
-	u, err := url.Parse(base)
-	if err != nil {
-		return "", err
-	}
-	u = u.JoinPath("/auth/authorize")
-	q := url.Values{}
-	q.Set("signed_request", signedRequest)
-	if username != "" {
-		q.Set("username", username)
-	}
-	u.RawQuery = q.Encode()
-	return u.String(), nil
-}
