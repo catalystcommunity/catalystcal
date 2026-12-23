@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.catalystcommunity.catalystcal.client"
-version = "0.3.4"
+version = "0.3.5"
 
 repositories {
     mavenCentral()
